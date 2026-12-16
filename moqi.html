@@ -25,6 +25,7 @@ button.ghost{background:none;color:var(--a);border:1px solid var(--line)}
 <main id="app"><p>正在连接…</p></main>
 <div id="msg" role="status" hidden></div>
 <script src="supabase.js"></script>
+<script>window.supabase||document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"><\/script>')</script>
 <script src="config.js"></script>
 <script>
 const app=document.getElementById('app'), $=id=>document.getElementById(id);
@@ -104,7 +105,7 @@ async function refresh(){
     $('players').innerHTML=[0,1].map(i=>{const p=list[i];return p?`<div>${esc(p.profiles.avatar)} <b>${esc(p.profiles.nickname)}</b>${p.user_id===me?'（你）':''} <small>${p.ready?'已准备':'未准备'}</small></div>`:'<div><small>等待对方加入…</small></div>'}).join('');
     const mine=list.find(p=>p.user_id===me);
     $('ready').hidden=!!mine?.ready;
-    $('hint').textContent=list.length===2&&list.every(p=>p.ready)?'双方已准备。答题功能将在第二阶段加入。':'';
+    $('hint').textContent=list.length===2&&list.every(p=>p.ready)?'双方已准备，正在开始…':'';
   }catch(e){toast('刷新失败：'+e.message)}
 }
 
@@ -122,7 +123,8 @@ async function route(){
 
 (async()=>{
   try{
-    if(!window.supabase||!window.CONFIG||CONFIG.url.includes('YOUR'))throw Error('请先按 README 填写 config.js，并检查网络');
+    if(!window.supabase)throw Error('游戏组件下载失败，请切换网络后重新加载');
+    if(!window.CONFIG||CONFIG.url.includes('YOUR'))throw Error('配置文件 config.js 读取失败，请重新加载');
     db=supabase.createClient(CONFIG.url,CONFIG.anonKey);
     let {session}=await ok(db.auth.getSession());
     if(!session)({session}=await ok(db.auth.signInAnonymously()));
@@ -133,4 +135,4 @@ async function route(){
     route();
   }catch(e){app.innerHTML=`<p>${esc(e.message)}</p><button onclick="location.reload()">重新加载</button>`}
 })();
-</script></body></html>
+</script><script src="play.js"></script></body></html>
