@@ -1,0 +1,21 @@
+name: get
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+  pages: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          URL=https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js
+          curl -fsSL -o supabase.js "$URL"
+          sed -i "s#<script src=\"$URL\"></script>#<script src=\"supabase.js\"></script>#" moqi.html
+          git config user.name bot
+          git config user.email bot@users.noreply.github.com
+          git add supabase.js moqi.html
+          git diff --cached --quiet || (git commit -m "add supabase.js" && git push)
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+        env:
+          GH_TOKEN: ${{ github.token }}
