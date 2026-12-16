@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>默契之间</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5ff;--card:#ffffffcc;--ink:#211d3d;--sub:#6b678a;--a:#7259e8;--b:#3f8cf0;--line:#7259e833}
+@media(prefers-color-scheme:dark){:root{--bg:#14122a;--card:#211e3ecc;--ink:#efedff;--sub:#aaa6cc}}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg);overflow-wrap:anywhere;padding:calc(24px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom))}
+main{max-width:430px;margin:auto;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.logo{width:76px;height:48px;position:relative}
+.logo i{position:absolute;width:48px;height:48px;border-radius:50%;background:var(--a);opacity:.75}
+.logo i+i{left:28px;background:var(--b);opacity:.65}
+h1{font-size:34px;letter-spacing:.06em}h2{font-size:18px}p,small{color:var(--sub)}
+section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:grid;gap:12px}
+input,select,textarea,button{font:inherit;font-size:16px;width:100%;min-width:0;border-radius:12px;padding:11px 14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:linear-gradient(110deg,var(--a),var(--b));color:#fff;border:0;font-weight:600;cursor:pointer;transition:transform .12s,opacity .2s}
+button:active{transform:scale(.97)}button:disabled{opacity:.5}
+button.ghost{background:none;color:var(--a);border:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center}
+.code{font-size:36px;letter-spacing:.22em;font-weight:700;text-align:center}
+#msg{position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));background:#211d3d;color:#fff;padding:12px 16px;border-radius:12px}
+[hidden]{display:none!important}
+</style></head><body>
+<main id="app"><p>正在连接…</p></main>
+<div id="msg" role="status" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const app=document.getElementById('app'), $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+let db,me,profile,channel,roomId,timer;
+
+function toast(t){const m=$('msg');m.textContent=t;m.hidden=false;clearTimeout(timer);timer=setTimeout(()=>m.hidden=true,3500)}
+async function ok(q){const {data,error}=await q;if(error)throw error;return data}
+// 统一处理忙碌状态、重复点击和错误
+async function run(btn,fn){
+  if(btn.disabled)return;btn.disabled=true;
+  try{if(!navigator.onLine)throw Error('网络已断开，请稍后重试');await fn()}
+  catch(e){toast(e.message||'操作失败，请重试')}
+  finally{btn.disabled=false}
+}
+async function saveProfile(){
+  const name=$('name').value.trim();
+  if(!name)throw Error('请先填写昵称');
+  await ok(db.rpc('save_profile',{p_name:name,p_avatar:$('avatar').value}));
+  profile={nickname:name,avatar:$('avatar').value};
+}
+function go(query){history.pushState(null,'',location.pathname+query);route()}
+
+async function home(invite){
+  const rooms=await ok(db.from('rooms').select('code,status,created_at').order('created_at',{ascending:false}).limit(5));
+  const faces=['🌙','⭐','🌊','🍀','🔮','🎧'];
+  app.innerHTML=`${invite?'<button class="ghost" id="home">返回首页</button>':''}<div class="logo" aria-hidden="true"><i></i><i></i></div>
+  <header><h1>默契之间</h1><p>你认为的自己，和我认识的你，是不是同一个人？</p></header>
+  <section><h2>你是谁</h2><div class="row"><select id="avatar" aria-label="头像" style="width:88px">${faces.map(f=>`<option ${f===profile?.avatar?'selected':''}>${f}</option>`).join('')}</select>
+  <input id="name" maxlength="16" placeholder="昵称" value="${esc(profile?.nickname||'')}"></div></section>
+  <section><h2>加入挑战</h2><input id="code" maxlength="6" placeholder="6 位邀请码" autocapitalize="characters" autocomplete="off" value="${esc(invite||'')}"><button id="join">加入房间</button></section>
+  <section ${invite?'hidden':''}><h2>创建默契挑战</h2><select id="count" aria-label="题数"><option value="5">5 题</option><option value="10">10 题</option><option value="20">20 题</option></select>
+  <textarea id="custom" rows="3" placeholder="自定义题目（选填，每行一题），其余从官方题库随机抽取"></textarea><button id="create">创建房间</button></section>
+  ${rooms.length?`<section><h2>最近的挑战</h2>${rooms.map(r=>`<button class="ghost" data-code="${esc(r.code)}">${esc(r.code)}，${new Date(r.created_at).toLocaleDateString('zh-CN')}</button>`).join('')}</section>`:''}
+  <section><details><summary>游戏规则</summary><p>两人进入同一房间回答相同问题。每题写两个答案：你自己的回答，以及你猜对方的回答。双方完成前看不到彼此的答案。结果仅供娱乐。</p></details></section>`;
+  if(invite)$('home').onclick=()=>go('');
+  $('create').onclick=e=>run(e.target,async()=>{
+    const custom=$('custom').value.split('\n').map(s=>s.trim()).filter(Boolean);
+    if(custom.some(s=>s.length<2||s.length>200))throw Error('每道自定义题目需为 2 到 200 字');
+    if(custom.length>+$('count').value)throw Error('自定义题目超过所选题数');
+    await saveProfile();
+    go('?code='+await ok(db.rpc('create_room',{p_count:+$('count').value,p_custom:custom})));
+  });
+  $('join').onclick=e=>run(e.target,async()=>{
+    const code=$('code').value.trim().toUpperCase();
+    if(code.length!==6)throw Error('请输入 6 位邀请码');
+    await saveProfile();await ok(db.rpc('join_room',{p_code:code}));go('?code='+code);
+  });
+  app.querySelectorAll('[data-code]').forEach(b=>b.onclick=()=>go('?code='+b.dataset.code));
+}
+
+async function lobby(room){
+  roomId=room.id;
+  app.innerHTML=`<button class="ghost" id="back">返回首页</button>
+  <section><small>邀请码</small><div class="code">${esc(room.code)}</div><p>共 ${room.question_ids.length} 题</p><button id="share">复制邀请链接</button></section>
+  <section id="players"></section><button id="ready">我准备好了</button><p id="hint"></p>`;
+  $('back').onclick=()=>go('');
+  $('share').onclick=async()=>{
+    const url=location.origin+location.pathname+'?code='+room.code;
+    try{await navigator.clipboard.writeText(url);toast('链接已复制')}catch{prompt('长按复制邀请链接',url)}
+  };
+  $('ready').onclick=e=>run(e.target,async()=>{
+    await ok(db.from('room_players').update({ready:true}).eq('room_id',roomId).eq('user_id',me));await refresh();
+  });
+  const {data:{session}}=await db.auth.getSession();
+  if(session)db.realtime.setAuth(session.access_token);
+  channel=db.channel('room-'+room.id)
+    .on('postgres_changes',{event:'*',schema:'public',table:'room_players',filter:'room_id=eq.'+room.id},refresh)
+    .subscribe(s=>{if(s==='SUBSCRIBED')refresh();if(s==='CHANNEL_ERROR'||s==='TIMED_OUT')toast('实时连接中断，正在重连')});
+  await refresh();
+}
+async function refresh(){
+  if(!roomId||!$('players'))return;
+  try{
+    const list=await ok(db.from('room_players').select('user_id,seat,ready,profiles(nickname,avatar)').eq('room_id',roomId).order('seat'));
+    if(!$('players'))return;
+    $('players').innerHTML=[0,1].map(i=>{const p=list[i];return p?`<div>${esc(p.profiles.avatar)} <b>${esc(p.profiles.nickname)}</b>${p.user_id===me?'（你）':''} <small>${p.ready?'已准备':'未准备'}</small></div>`:'<div><small>等待对方加入…</small></div>'}).join('');
+    const mine=list.find(p=>p.user_id===me);
+    $('ready').hidden=!!mine?.ready;
+    $('hint').textContent=list.length===2&&list.every(p=>p.ready)?'双方已准备。答题功能将在第二阶段加入。':'';
+  }catch(e){toast('刷新失败：'+e.message)}
+}
+
+async function route(){
+  try{
+    if(channel){const old=channel;channel=null;await db.removeChannel(old)}roomId=null;
+    const code=(new URLSearchParams(location.search).get('code')||'').toUpperCase();
+    if(code){
+      const room=await ok(db.from('rooms').select('*').eq('code',code).maybeSingle());
+      if(room)return await lobby(room);
+    }
+    await home(code);
+  }catch(e){app.innerHTML=`<p>加载失败：${esc(e.message)}</p><button onclick="location.reload()">重新加载</button>`}
+}
+
+(async()=>{
+  try{
+    if(!window.supabase||!window.CONFIG||CONFIG.url.includes('YOUR'))throw Error('请先按 README 填写 config.js，并检查网络');
+    db=supabase.createClient(CONFIG.url,CONFIG.anonKey);
+    let {session}=await ok(db.auth.getSession());
+    if(!session)({session}=await ok(db.auth.signInAnonymously()));
+    me=session.user.id;
+    profile=await ok(db.from('profiles').select('nickname,avatar').eq('id',me).maybeSingle());
+    onpopstate=route;ononline=refresh;
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+    route();
+  }catch(e){app.innerHTML=`<p>${esc(e.message)}</p><button onclick="location.reload()">重新加载</button>`}
+})();
+</script></body></html>
